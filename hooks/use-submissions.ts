@@ -1,21 +1,34 @@
-"use client"
+"use client";
 
-import { useState, useEffect } from "react"
-import { collection, query, where, orderBy, onSnapshot } from "firebase/firestore"
-import { db } from "@/lib/firebase"
-import type { TaskSubmission } from "@/types/submission"
+import { useState, useEffect } from "react";
+import {
+  collection,
+  query,
+  where,
+  orderBy,
+  onSnapshot,
+} from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import type { TaskSubmission } from "@/types/submission";
 
 export function useSubmissions(status?: string) {
-  const [submissions, setSubmissions] = useState<TaskSubmission[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [submissions, setSubmissions] = useState<TaskSubmission[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     try {
-      let q = query(collection(db, "taskSubmissions"), orderBy("createdAt", "desc"))
+      let q = query(
+        collection(db, "taskSubmissions"),
+        orderBy("createdAt", "desc"),
+      );
 
       if (status) {
-        q = query(collection(db, "taskSubmissions"), where("status", "==", status), orderBy("createdAt", "desc"))
+        q = query(
+          collection(db, "taskSubmissions"),
+          where("status", "==", status),
+          orderBy("createdAt", "desc"),
+        );
       }
 
       const unsubscribe = onSnapshot(
@@ -26,25 +39,25 @@ export function useSubmissions(status?: string) {
             ...doc.data(),
             createdAt: doc.data().createdAt?.toDate() || new Date(),
             moderatedAt: doc.data().moderatedAt?.toDate(),
-          })) as TaskSubmission[]
+          })) as TaskSubmission[];
 
-          setSubmissions(submissionsData)
-          setLoading(false)
+          setSubmissions(submissionsData);
+          setLoading(false);
         },
         (err) => {
-          console.error("Error fetching submissions:", err)
-          setError("Failed to fetch submissions")
-          setLoading(false)
+          console.error("Error fetching submissions:", err);
+          setError("Failed to fetch submissions");
+          setLoading(false);
         },
-      )
+      );
 
-      return unsubscribe
+      return unsubscribe;
     } catch (err) {
-      console.error("Error setting up submissions listener:", err)
-      setError("Failed to setup submissions listener")
-      setLoading(false)
+      console.error("Error setting up submissions listener:", err);
+      setError("Failed to setup submissions listener");
+      setLoading(false);
     }
-  }, [status])
+  }, [status]);
 
-  return { submissions, loading, error }
+  return { submissions, loading, error };
 }

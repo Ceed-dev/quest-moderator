@@ -1,64 +1,94 @@
-"use client"
+"use client";
 
-import { Button } from "@/components/ui/button"
-import { useAuth } from "@/contexts/auth-context"
-import { useRouter } from "next/navigation"
-import { useEffect, useState } from "react"
-import { useToast } from "@/hooks/use-toast"
+import { Button } from "@/components/ui/button";
+import { useAuth } from "@/contexts/auth-context";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { useToast } from "@/hooks/use-toast";
 
 export default function LoginPage() {
-  const { user, signInWithGoogle, loading } = useAuth()
-  const router = useRouter()
-  const { toast } = useToast()
-  const [isSigningIn, setIsSigningIn] = useState(false)
+  const { user, signInWithGoogle, loading, authorized, logout } = useAuth();
+  const router = useRouter();
+  const { toast } = useToast();
+  const [isSigningIn, setIsSigningIn] = useState(false);
 
   useEffect(() => {
-    if (user && !loading) {
-      router.push("/queue")
+    if (loading) return;
+    if (user && authorized) {
+      router.push("/queue");
+    } else if (user && !authorized) {
+      toast({
+        title: "Access pending",
+        description:
+          "Please wait until the administrator's approval is completed.",
+      });
     }
-  }, [user, loading, router])
+  }, [user, authorized, loading, router, toast]);
 
   const handleGoogleSignIn = async () => {
     try {
-      setIsSigningIn(true)
-      await signInWithGoogle()
+      setIsSigningIn(true);
+      await signInWithGoogle();
       toast({
         title: "Success",
         description: "Successfully signed in with Google",
-      })
+      });
     } catch (error) {
       toast({
         title: "Error",
         description: "Failed to sign in with Google",
         variant: "destructive",
-      })
+      });
     } finally {
-      setIsSigningIn(false)
+      setIsSigningIn(false);
     }
-  }
+  };
 
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
       </div>
-    )
+    );
   }
 
-  if (user) {
-    return null
+  if (user && !authorized) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background p-8 text-center">
+        <div>
+          <h2 className="text-xl font-semibold mb-2">Access pending</h2>
+          <p className="text-muted-foreground">
+            Please wait until the administrator&apos;s approval is completed.
+          </p>
+          <div className="mt-6 flex justify-center">
+            <Button variant="outline" onClick={logout}>
+              Sign out
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-background p-8">
       <div className="w-full max-w-md space-y-8">
         <div className="text-center">
-          <h1 className="text-3xl font-bold tracking-tight text-foreground">Quest Moderator</h1>
-          <p className="mt-4 text-muted-foreground">Sign in to access the moderation dashboard</p>
+          <h1 className="text-3xl font-bold tracking-tight text-foreground">
+            Quest Moderator
+          </h1>
+          <p className="mt-4 text-muted-foreground">
+            Sign in to access the moderation dashboard
+          </p>
         </div>
 
         <div className="flex justify-center">
-          <Button onClick={handleGoogleSignIn} disabled={isSigningIn} size="lg" className="w-full max-w-sm">
+          <Button
+            onClick={handleGoogleSignIn}
+            disabled={isSigningIn}
+            size="lg"
+            className="w-full max-w-sm"
+          >
             {isSigningIn ? (
               <>
                 <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
@@ -91,5 +121,5 @@ export default function LoginPage() {
         </div>
       </div>
     </div>
-  )
+  );
 }
