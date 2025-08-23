@@ -3,7 +3,7 @@
 /**
  * /queue – Pending Submissions List (moderator-only)
  * - AuthZ: Only authorized moderators (active && role in {admin, moderator})
- * - Data: Mock list for UI verification
+ * - Data: Firestore (useSubmissions("pending"))
  * - UI: Search, paging, row → /review/[id]
  */
 
@@ -15,98 +15,28 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/auth-context";
+import { useSubmissions } from "@/hooks/use-submissions";
 
-import type { TaskSubmission } from "@/types/submission";
-
-// ============================================================================
-// Config / Mock
-// ============================================================================
 const PAGE_SIZE = 20;
-const USE_MOCK = "true";
 
-// Minimal mock data for layout verification
-const MOCK_SUBMISSIONS: TaskSubmission[] = [
-  {
-    id: "sub_001",
-    userId: "user_alpha_very_long_id_123456789",
-    questId: "quest_onboarding",
-    taskId: "task_screenshot",
-    status: "pending",
-    evidence: [{ type: "image", url: "/official-document-stack.png" }],
-    createdAt: new Date(Date.now() - 1000 * 60 * 5),
-    points: 10,
-  },
-  {
-    id: "sub_002",
-    userId: "user_bravo",
-    questId: "quest_growth",
-    taskId: "task_share",
-    status: "pending",
-    evidence: [{ type: "image", url: "/official-document-stack.png" }],
-    createdAt: new Date(Date.now() - 1000 * 60 * 30),
-    points: 15,
-  },
-  {
-    id: "sub_003",
-    userId: "user_charlie_medium_length",
-    questId: "quest_event",
-    taskId: "task_attend",
-    status: "pending",
-    evidence: [{ type: "image", url: "/official-document-stack.png" }],
-    createdAt: new Date(Date.now() - 1000 * 60 * 60),
-  },
-  {
-    id: "sub_004",
-    userId: "user_delta",
-    questId: "quest_color",
-    taskId: "task_draw_nft",
-    status: "pending",
-    evidence: [{ type: "image", url: "/official-document-stack.png" }],
-    createdAt: new Date(Date.now() - 1000 * 60 * 90),
-    points: 25,
-  },
-  {
-    id: "sub_005",
-    userId: "user_echo_extremely_long_user_id_for_testing_truncation",
-    questId: "quest_speedrun",
-    taskId: "task_timeattack",
-    status: "pending",
-    evidence: [{ type: "image", url: "/official-document-stack.png" }],
-    createdAt: new Date(Date.now() - 1000 * 60 * 120),
-    points: 30,
-  },
-];
-
-// ============================================================================
-// Utils
-// ============================================================================
-function toDate(value: any): Date {
-  if (value instanceof Date) return value;
-  if (typeof value === "number") return new Date(value);
-  if (typeof value === "string") return new Date(value);
-  if (value && typeof value.toDate === "function") return value.toDate(); // Firestore Timestamp
-  if (value && typeof value.seconds === "number")
-    return new Date(value.seconds * 1000);
-  return new Date();
-}
-
+// ---------- small view utils ----------
 function truncateUserId(userId: string): string {
-  if (userId.length <= 10) return userId;
-  return `${userId.slice(0, 6)}…${userId.slice(-4)}`;
+  return userId.length <= 10
+    ? userId
+    : `${userId.slice(0, 6)}…${userId.slice(-4)}`;
 }
 
 function formatRelativeTime(date: Date): string {
   const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffSeconds = Math.floor(diffMs / 1000);
-  const diffMinutes = Math.floor(diffSeconds / 60);
-  const diffHours = Math.floor(diffMinutes / 60);
-  const diffDays = Math.floor(diffHours / 24);
-
-  if (diffSeconds < 60) return `${diffSeconds}s ago`;
-  if (diffMinutes < 60) return `${diffMinutes}m ago`;
-  if (diffHours < 24) return `${diffHours}h ago`;
-  return `${diffDays}d ago`;
+  const diff = now.getTime() - date.getTime();
+  const s = Math.floor(diff / 1000);
+  const m = Math.floor(s / 60);
+  const h = Math.floor(m / 60);
+  const d = Math.floor(h / 24);
+  if (s < 60) return `${s}s ago`;
+  if (m < 60) return `${m}m ago`;
+  if (h < 24) return `${h}h ago`;
+  return `${d}d ago`;
 }
 
 function formatAbsoluteTime(date: Date): string {
@@ -122,7 +52,7 @@ function formatAbsoluteTime(date: Date): string {
     .replace("T", " ");
 }
 
-async function copyToClipboard(text: string): Promise<void> {
+async function copyToClipboard(text: string) {
   try {
     await navigator.clipboard.writeText(text);
     toast.success("Copied");
@@ -131,28 +61,24 @@ async function copyToClipboard(text: string): Promise<void> {
   }
 }
 
-// ============================================================================
-// Page Component
-// ============================================================================
+// ---------- page ----------
 export default function QueuePage() {
-  // Future: replace with real hook
-  // const { submissions, loading: dataLoading, error: dataError } = useSubmissions("pending")
-  const submissions: TaskSubmission[] = [];
-  const dataLoading = false;
-  const dataError: unknown = null;
+  // Data (already sorted by submittedAt desc & Date-normalized in the hook)
+  const {
+    submissions,
+    loading: dataLoading,
+    error: dataError,
+  } = useSubmissions("pending");
 
+  // AuthZ
   const { logout, user, loading: authLoading, authorized } = useAuth();
   const router = useRouter();
 
+  // Local UI state
   const [searchQuery, setSearchQuery] = useState("");
   const [page, setPage] = useState(1);
 
-  // Data source (mock vs real)
-  const items = USE_MOCK ? MOCK_SUBMISSIONS : submissions;
-  const isLoading = USE_MOCK ? false : dataLoading;
-  const err = USE_MOCK ? null : dataError;
-
-  // 🔐 AuthZ guard: unauthenticated → /login, not authorized → /login?pending=1
+  // Redirect unauth / unauthorized users
   useEffect(() => {
     if (authLoading) return;
     if (!user) {
@@ -164,75 +90,54 @@ export default function QueuePage() {
     }
   }, [authLoading, user, authorized, router]);
 
-  // Derived / processed list (sort → filter → paginate)
-  const processedData = useMemo(() => {
-    const sortedItems = [...items]
-      .map((item) => ({
-        ...item,
-        createdAt: toDate(
-          item.createdAt || (item as any).timestamps?.submittedAt,
-        ),
-      }))
-      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-
+  // Derived list: filter → paginate
+  const processed = useMemo(() => {
     const filtered = !searchQuery
-      ? sortedItems
-      : sortedItems.filter((item) => {
+      ? submissions
+      : submissions.filter((s) => {
           const q = searchQuery.toLowerCase();
           return (
-            item.userId.toLowerCase().includes(q) ||
-            item.questId.toLowerCase().includes(q) ||
-            item.taskId.toLowerCase().includes(q) ||
-            item.id.toLowerCase().includes(q)
+            s.userId.toLowerCase().includes(q) ||
+            s.questId.toLowerCase().includes(q) ||
+            s.taskId.toLowerCase().includes(q) ||
+            s.id.toLowerCase().includes(q)
           );
         });
 
-    const totalItems = filtered.length;
-    const totalPages = Math.ceil(totalItems / PAGE_SIZE);
+    const total = filtered.length;
+    const totalPages = Math.ceil(total / PAGE_SIZE);
     const start = (page - 1) * PAGE_SIZE;
-    const end = start + PAGE_SIZE;
+    const pageItems = filtered.slice(start, start + PAGE_SIZE);
 
-    return {
-      items: filtered.slice(start, end),
-      totalItems,
-      totalPages,
-      currentPage: page,
-    };
-  }, [items, searchQuery, page]);
+    return { items: pageItems, total, totalPages };
+  }, [submissions, searchQuery, page]);
 
-  // Reset to page-1 when search changes
-  useEffect(() => {
-    setPage(1);
-  }, [searchQuery]);
+  // Reset page when search changes
+  useEffect(() => setPage(1), [searchQuery]);
 
   // Row handlers
-  const handleRowClick = (submissionId: string) => {
-    router.push(`/review/${submissionId}`);
-  };
-
+  const handleRowClick = (id: string) => router.push(`/review/${id}`);
   const handleUserIdClick = async (e: React.MouseEvent, userId: string) => {
     e.stopPropagation();
     await copyToClipboard(userId);
   };
 
-  // Loading & Error states
-  if (authLoading || isLoading) {
+  // Loading & Error
+  if (authLoading || dataLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
       </div>
     );
   }
-
-  // Prevent flicker during redirects
   if (!user || !authorized) return null;
 
-  if (err) {
+  if (dataError) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="text-center">
           <h2 className="text-xl font-semibold text-destructive mb-2">Error</h2>
-          <p className="text-muted-foreground">{String(err)}</p>
+          <p className="text-muted-foreground">{String(dataError)}</p>
         </div>
       </div>
     );
@@ -245,7 +150,7 @@ export default function QueuePage() {
       <header className="border-b bg-card">
         <div className="container mx-auto px-6 py-4 flex justify-between items-center gap-4">
           <h1 className="text-2xl font-bold text-foreground">
-            Pending Submissions ({processedData.totalItems})
+            Pending Submissions ({processed.total})
           </h1>
           <div className="flex items-center gap-4">
             <Input
@@ -280,7 +185,7 @@ export default function QueuePage() {
                 </tr>
               </thead>
               <tbody>
-                {processedData.items.length === 0 ? (
+                {processed.items.length === 0 ? (
                   <tr>
                     <td
                       colSpan={7}
@@ -290,40 +195,34 @@ export default function QueuePage() {
                     </td>
                   </tr>
                 ) : (
-                  processedData.items.map((submission, index) => (
+                  processed.items.map((s, i) => (
                     <tr
-                      key={submission.id}
+                      key={s.id}
                       className="border-t hover:bg-muted/30 transition-colors cursor-pointer"
-                      onClick={() => handleRowClick(submission.id)}
+                      onClick={() => handleRowClick(s.id)}
                     >
                       <td className="p-4 text-sm text-muted-foreground">
-                        {(page - 1) * PAGE_SIZE + index + 1}
+                        {(page - 1) * PAGE_SIZE + i + 1}
                       </td>
                       <td className="p-4">
                         <button
-                          onClick={(e) =>
-                            handleUserIdClick(e, submission.userId)
-                          }
+                          onClick={(e) => handleUserIdClick(e, s.userId)}
                           className="font-mono text-sm hover:underline text-left"
-                          title={`Click to copy: ${submission.userId}`}
+                          title={`Click to copy: ${s.userId}`}
                         >
-                          {truncateUserId(submission.userId)}
+                          {truncateUserId(s.userId)}
                         </button>
                       </td>
-                      <td className="p-4 font-mono text-sm">
-                        {submission.questId}
-                      </td>
-                      <td className="p-4 font-mono text-sm">
-                        {submission.taskId}
-                      </td>
+                      <td className="p-4 font-mono text-sm">{s.questId}</td>
+                      <td className="p-4 font-mono text-sm">{s.taskId}</td>
                       <td className="p-4 text-sm text-right">
-                        {submission.points ?? "-"}
+                        {s.points ?? "-"}
                       </td>
                       <td
                         className="p-4 text-sm text-muted-foreground"
-                        title={formatAbsoluteTime(submission.createdAt)}
+                        title={formatAbsoluteTime(s.createdAt)}
                       >
-                        {formatRelativeTime(submission.createdAt)}
+                        {formatRelativeTime(s.createdAt)}
                       </td>
                       <td className="p-4 text-right">
                         <Button
@@ -331,7 +230,7 @@ export default function QueuePage() {
                           size="sm"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <Link href={`/review/${submission.id}`}>Review</Link>
+                          <Link href={`/review/${s.id}`}>Review</Link>
                         </Button>
                       </td>
                     </tr>
@@ -343,12 +242,11 @@ export default function QueuePage() {
         </div>
 
         {/* Pagination */}
-        {processedData.totalItems > 0 && (
+        {processed.total > 0 && (
           <div className="flex items-center justify-between mt-6">
             <div className="text-sm text-muted-foreground">
               {(page - 1) * PAGE_SIZE + 1}-
-              {Math.min(page * PAGE_SIZE, processedData.totalItems)} of{" "}
-              {processedData.totalItems}
+              {Math.min(page * PAGE_SIZE, processed.total)} of {processed.total}
             </div>
             <div className="flex items-center gap-2">
               <Button
@@ -361,32 +259,32 @@ export default function QueuePage() {
                 Prev
               </Button>
               {Array.from(
-                { length: Math.min(5, processedData.totalPages) },
-                (_, i) => {
-                  const pageNum = i + 1;
+                { length: Math.min(5, processed.totalPages) },
+                (_, idx) => {
+                  const n = idx + 1;
                   return (
                     <Button
-                      key={pageNum}
-                      variant={page === pageNum ? "default" : "outline"}
+                      key={n}
+                      variant={page === n ? "default" : "outline"}
                       size="sm"
-                      onClick={() => setPage(pageNum)}
-                      aria-label={`Go to page ${pageNum}`}
+                      onClick={() => setPage(n)}
+                      aria-label={`Go to page ${n}`}
                     >
-                      {pageNum}
+                      {n}
                     </Button>
                   );
                 },
               )}
-              {processedData.totalPages > 5 && (
+              {processed.totalPages > 5 && (
                 <span className="text-muted-foreground">...</span>
               )}
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() =>
-                  setPage((p) => Math.min(processedData.totalPages, p + 1))
+                  setPage((p) => Math.min(processed.totalPages, p + 1))
                 }
-                disabled={page === processedData.totalPages}
+                disabled={page === processed.totalPages}
                 aria-label="Next page"
               >
                 Next

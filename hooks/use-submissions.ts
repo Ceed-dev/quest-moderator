@@ -1,62 +1,59 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
   collection,
+  onSnapshot,
+  orderBy,
   query,
   where,
-  orderBy,
-  onSnapshot,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import type { TaskSubmission } from "@/types/submission";
+import {
+  SubmissionStatus,
+  TaskSubmissionRow,
+  parseSubmissionRow,
+} from "@/types/submission";
 
-export function useSubmissions(status?: string) {
-  const [submissions, setSubmissions] = useState<TaskSubmission[]>([]);
+/**
+ * Subscribe submissions by status (default: "pending"), newest first.
+ * Returns UI-friendly rows (doc id + createdAt).
+ *
+ * NOTE: Firestore may require a composite index on:
+ *   collection: taskSubmissions
+ *   fields: status (==), timestamps.submittedAt (desc)
+ * If prompted in console, create it once.
+ */
+export function useSubmissions(status: SubmissionStatus = "pending") {
+  const [submissions, setSubmissions] = useState<TaskSubmissionRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
 
   useEffect(() => {
-    try {
-      let q = query(
-        collection(db, "taskSubmissions"),
-        orderBy("createdAt", "desc"),
-      );
+    setLoading(true);
+    setError(null);
 
-      if (status) {
-        q = query(
-          collection(db, "taskSubmissions"),
-          where("status", "==", status),
-          orderBy("createdAt", "desc"),
-        );
-      }
+    const colRef = collection(db, "taskSubmissions");
+    const q = query(
+      colRef,
+      where("status", "==", status),
+      orderBy("timestamps.submittedAt", "desc"),
+    );
 
-      const unsubscribe = onSnapshot(
-        q,
-        (snapshot) => {
-          const submissionsData = snapshot.docs.map((doc) => ({
-            id: doc.id,
-            ...doc.data(),
-            createdAt: doc.data().createdAt?.toDate() || new Date(),
-            moderatedAt: doc.data().moderatedAt?.toDate(),
-          })) as TaskSubmission[];
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const rows = snap.docs.map((d) => parseSubmissionRow(d.id, d.data()));
+        setSubmissions(rows);
+        setLoading(false);
+      },
+      (err) => {
+        setError(err);
+        setLoading(false);
+      },
+    );
 
-          setSubmissions(submissionsData);
-          setLoading(false);
-        },
-        (err) => {
-          console.error("Error fetching submissions:", err);
-          setError("Failed to fetch submissions");
-          setLoading(false);
-        },
-      );
-
-      return unsubscribe;
-    } catch (err) {
-      console.error("Error setting up submissions listener:", err);
-      setError("Failed to setup submissions listener");
-      setLoading(false);
-    }
+    return () => unsub();
   }, [status]);
 
   return { submissions, loading, error };

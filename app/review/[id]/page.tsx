@@ -2,16 +2,16 @@
 
 /**
  * Page: /review/[id]
- * Purpose: Single submission review screen (moderator-only).
- * Policy:
- *  - AuthZ: Only authorized moderators (active && role in {admin, moderator})
- *  - Data: Uses mock items for UI verification. Replace with real hook later.
+ * Purpose: Single submission review (moderator-only)
+ * AuthZ: Only authorized moderators (active && role in {'admin','moderator'})
+ * Data: Realtime subscribe to Firestore taskSubmissions/{id}
+ * NOTE: Approve/Reject is still mock; wire to /api/moderate later.
  */
 
-import { useEffect, useState, useMemo } from "react";
-import Link from "next/link";
+import { useEffect, useState } from "react";
 import Image from "next/image";
-import { useRouter, useParams } from "next/navigation";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 
 import { useAuth } from "@/contexts/auth-context";
@@ -21,63 +21,11 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-// import { useSubmission } from "@/hooks/use-submission" // ← switch to real data later
-import type { TaskSubmission } from "@/types/submission";
 
-// -----------------------------------------------------------------------------
-// Mock data (UI only)
-// -----------------------------------------------------------------------------
-const MOCK_SUBMISSIONS: TaskSubmission[] = [
-  {
-    id: "sub_001",
-    userId: "user_alpha_very_long_id_123456789",
-    questId: "quest_onboarding",
-    taskId: "task_screenshot",
-    status: "pending",
-    evidence: [{ type: "image", url: "/official-document-stack.png" }],
-    createdAt: new Date(Date.now() - 1000 * 60 * 5),
-    points: 10,
-  },
-  {
-    id: "sub_002",
-    userId: "user_bravo",
-    questId: "quest_growth",
-    taskId: "task_share",
-    status: "pending",
-    evidence: [{ type: "image", url: "/official-document-stack.png" }],
-    createdAt: new Date(Date.now() - 1000 * 60 * 30),
-    points: 15,
-  },
-  {
-    id: "sub_003",
-    userId: "user_charlie_medium_length",
-    questId: "quest_event",
-    taskId: "task_attend",
-    status: "pending",
-    evidence: [{ type: "image", url: "/official-document-stack.png" }],
-    createdAt: new Date(Date.now() - 1000 * 60 * 60),
-  },
-  {
-    id: "sub_004",
-    userId: "user_delta",
-    questId: "quest_color",
-    taskId: "task_draw_nft",
-    status: "pending",
-    evidence: [{ type: "image", url: "/official-document-stack.png" }],
-    createdAt: new Date(Date.now() - 1000 * 60 * 90),
-    points: 25,
-  },
-  {
-    id: "sub_005",
-    userId: "user_echo_extremely_long_user_id_for_testing_truncation",
-    questId: "quest_speedrun",
-    taskId: "task_timeattack",
-    status: "pending",
-    evidence: [{ type: "image", url: "/official-document-stack.png" }],
-    createdAt: new Date(Date.now() - 1000 * 60 * 120),
-    points: 30,
-  },
-];
+import { db } from "@/lib/firebase";
+import { doc, onSnapshot } from "firebase/firestore";
+import type { TaskSubmissionRow } from "@/types/submission";
+import { parseSubmissionRow } from "@/types/submission";
 
 export default function ReviewPage() {
   // ---------------------------------------------------------------------------
@@ -92,19 +40,40 @@ export default function ReviewPage() {
   const { user, authorized, loading: authLoading } = useAuth();
 
   // ---------------------------------------------------------------------------
-  // Data source (mock) — replace with real hook later
-  // const { submission, loading: dataLoading, error: dataError } = useSubmission(submissionId)
-  // For now:
-  const USE_MOCK = true;
-  const submission = useMemo(
-    () =>
-      USE_MOCK
-        ? MOCK_SUBMISSIONS.find((s) => s.id === submissionId)
-        : undefined,
-    [submissionId],
-  );
-  const dataLoading = false;
-  const dataError: unknown = null;
+  // Data (Firestore subscribe: taskSubmissions/{id})
+  // ---------------------------------------------------------------------------
+  const [submission, setSubmission] = useState<TaskSubmissionRow | null>(null);
+  const [dataLoading, setDataLoading] = useState(true);
+  const [dataError, setDataError] = useState<unknown>(null);
+
+  useEffect(() => {
+    if (!submissionId) {
+      setDataError("Invalid submission id");
+      setDataLoading(false);
+      return;
+    }
+    setDataLoading(true);
+    setDataError(null);
+
+    const ref = doc(db, "taskSubmissions", submissionId);
+    const unsub = onSnapshot(
+      ref,
+      (snap) => {
+        if (!snap.exists()) {
+          setSubmission(null);
+          setDataError("Submission not found");
+        } else {
+          setSubmission(parseSubmissionRow(snap.id, snap.data()));
+        }
+        setDataLoading(false);
+      },
+      (err) => {
+        setDataError(err);
+        setDataLoading(false);
+      },
+    );
+    return () => unsub();
+  }, [submissionId]);
 
   // ---------------------------------------------------------------------------
   // UI state
@@ -113,6 +82,11 @@ export default function ReviewPage() {
   const [points, setPoints] = useState(10);
   const [note, setNote] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // When data arrives, prefill points (for convenience)
+  useEffect(() => {
+    if (submission?.points != null) setPoints(submission.points);
+  }, [submission?.points]);
 
   // ---------------------------------------------------------------------------
   // Guard redirects: unauth → /login, pending/denied → /login?pending=1
@@ -129,7 +103,7 @@ export default function ReviewPage() {
   }, [authLoading, user, authorized, router]);
 
   // ---------------------------------------------------------------------------
-  // Approve / Reject (mocked; wire to API later)
+  // Approve / Reject (mocked; wire to /api/moderate later)
   // ---------------------------------------------------------------------------
   const handleModeration = async (decision: "approve" | "reject") => {
     if (!submissionId) {
@@ -159,9 +133,9 @@ export default function ReviewPage() {
 
     setIsSubmitting(true);
     try {
-      // Later:
+      // Next step (real API):
       // const idToken = await user.getIdToken();
-      // await fetch("/api/moderate", { method: "POST", headers: {...}, body: JSON.stringify({...}) })
+      // await fetch("/api/moderate", { method:"POST", headers:{ "Content-Type":"application/json", Authorization:`Bearer ${idToken}` }, body: JSON.stringify({ submissionId, decision, points, note: note.trim() || undefined }) });
 
       toast({
         title: "Success",
@@ -213,7 +187,7 @@ export default function ReviewPage() {
   // ---------------------------------------------------------------------------
   // Render
   // ---------------------------------------------------------------------------
-  const imageUrl = submission.evidence?.[0]?.url || "/placeholder.svg";
+  const imageUrl = submission.imageUrl || "/placeholder.svg";
 
   return (
     <div className="min-h-screen bg-background">
@@ -242,14 +216,40 @@ export default function ReviewPage() {
                 <CardTitle>Evidence</CardTitle>
               </CardHeader>
               <CardContent>
-                <div className="relative aspect-square w-full max-w-md mx-auto">
-                  <Image
-                    src={imageUrl}
-                    alt="Submission evidence"
-                    fill
-                    className="object-cover rounded-lg border"
-                    sizes="(max-width: 768px) 100vw, 50vw"
-                  />
+                {/* fixed-height canvas for the image */}
+                <div className="relative w-full h-[70vh] md:h-[75vh] bg-muted rounded-lg border">
+                  {(() => {
+                    const originalUrl = imageUrl || "/placeholder.svg";
+                    return (
+                      <Image
+                        src={originalUrl}
+                        alt="Submission evidence"
+                        fill
+                        className="object-contain object-center select-none"
+                        sizes="100vw"
+                        priority
+                        draggable={false}
+                      />
+                    );
+                  })()}
+                </div>
+
+                {/* Original-size link centered under the image */}
+                <div className="mt-3 flex justify-center">
+                  <Button
+                    asChild
+                    variant="outline"
+                    size="sm"
+                    className="mx-auto"
+                  >
+                    <a
+                      href={imageUrl || "/placeholder.svg"}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Open original
+                    </a>
+                  </Button>
                 </div>
               </CardContent>
             </Card>
