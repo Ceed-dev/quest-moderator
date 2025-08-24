@@ -164,14 +164,10 @@ export async function POST(
 
         // users/{userId}.points += awarded
         const userRef = adminDb.collection("users").doc(userId);
-        tx.set(
-          userRef,
-          {
-            points: FieldValue.increment(awarded),
-            "timestamps.updatedAt": FieldValue.serverTimestamp(),
-          },
-          { merge: true },
-        );
+        tx.update(userRef, {
+          "inventory.points": FieldValue.increment(awarded),
+          "timestamps.updatedAt": FieldValue.serverTimestamp(),
+        });
       } else {
         // reject: Updates submission only (does not add user points)
         tx.update(subRef, {
