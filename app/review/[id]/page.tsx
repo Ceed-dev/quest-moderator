@@ -4,7 +4,9 @@
  * Page: /review/[id]
  * Purpose: Single submission review (moderator-only)
  * AuthZ: Only authorized moderators (active && role in {'admin','moderator'})
- * Data: Realtime subscribe to Firestore taskSubmissions/{id}
+ * Data:
+ *   - Realtime subscribe to Firestore taskSubmissions/{id}
+ *   - Additionally fetch quest meta (quests/{questId}) to show readable titles
  * NOTE: Approve/Reject is still mock; wire to /api/moderate later.
  */
 
@@ -23,9 +25,40 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 import { db } from "@/lib/firebase";
-import { doc, onSnapshot } from "firebase/firestore";
+import { doc, onSnapshot, getDoc } from "firebase/firestore";
 import type { TaskSubmissionRow } from "@/types/submission";
 import { parseSubmissionRow } from "@/types/submission";
+
+// ---------- quest meta helper ----------
+type QuestMeta = {
+  title: string; // quests/{id}.title.en
+  projectName?: string | null; // quests/{id}.project.name
+  taskLabel?: string | null; // quests/{id}.tasks[].label.en (matched by taskId)
+};
+
+/** Fetch quest meta once (title, project name, and task label) */
+async function fetchQuestMeta(
+  questId: string,
+  taskId?: string,
+): Promise<QuestMeta> {
+  const ref = doc(db, "quests", questId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) {
+    // Fallback: show IDs while missing
+    return { title: questId, projectName: null, taskLabel: null };
+  }
+  const q: any = snap.data();
+  const meta: QuestMeta = {
+    title: q?.title?.en ?? questId,
+    projectName: q?.project?.name ?? null,
+    taskLabel: null,
+  };
+  if (taskId && Array.isArray(q?.tasks)) {
+    const t = q.tasks.find((t: any) => t?.id === taskId);
+    meta.taskLabel = t?.label?.en ?? null;
+  }
+  return meta;
+}
 
 export default function ReviewPage() {
   // ---------------------------------------------------------------------------
@@ -74,6 +107,39 @@ export default function ReviewPage() {
     );
     return () => unsub();
   }, [submissionId]);
+
+  // ---------------------------------------------------------------------------
+  // Quest/Task meta (one-shot fetch when submission is available)
+  // ---------------------------------------------------------------------------
+  const [questMeta, setQuestMeta] = useState<QuestMeta | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!submission?.questId) {
+        setQuestMeta(null);
+        return;
+      }
+      try {
+        const meta = await fetchQuestMeta(
+          submission.questId,
+          submission.taskId,
+        );
+        if (!cancelled) setQuestMeta(meta);
+      } catch {
+        if (!cancelled) {
+          // Non-fatal: keep IDs as fallback
+          setQuestMeta({
+            title: submission.questId,
+            projectName: null,
+            taskLabel: null,
+          });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [submission?.questId, submission?.taskId]);
 
   // ---------------------------------------------------------------------------
   // UI state
@@ -165,7 +231,6 @@ export default function ReviewPage() {
       </div>
     );
   }
-  // Avoid flicker while redirecting
   if (!user || !authorized) return null;
 
   if (dataError || !submission) {
@@ -188,6 +253,12 @@ export default function ReviewPage() {
   // Render
   // ---------------------------------------------------------------------------
   const imageUrl = submission.imageUrl || "/placeholder.svg";
+  const questDisplay = questMeta
+    ? questMeta.projectName
+      ? `${questMeta.projectName} / ${questMeta.title}`
+      : questMeta.title
+    : submission.questId; // fallback while loading
+  const taskDisplay = questMeta?.taskLabel || submission.taskId; // fallback while loading
 
   return (
     <div className="min-h-screen bg-background">
@@ -216,22 +287,17 @@ export default function ReviewPage() {
                 <CardTitle>Evidence</CardTitle>
               </CardHeader>
               <CardContent>
-                {/* fixed-height canvas for the image */}
+                {/* fixed-height canvas for the image (no cropping) */}
                 <div className="relative w-full h-[70vh] md:h-[75vh] bg-muted rounded-lg border">
-                  {(() => {
-                    const originalUrl = imageUrl || "/placeholder.svg";
-                    return (
-                      <Image
-                        src={originalUrl}
-                        alt="Submission evidence"
-                        fill
-                        className="object-contain object-center select-none"
-                        sizes="100vw"
-                        priority
-                        draggable={false}
-                      />
-                    );
-                  })()}
+                  <Image
+                    src={imageUrl}
+                    alt="Submission evidence"
+                    fill
+                    className="object-contain object-center select-none"
+                    sizes="100vw"
+                    priority
+                    draggable={false}
+                  />
                 </div>
 
                 {/* Original-size link centered under the image */}
@@ -243,7 +309,7 @@ export default function ReviewPage() {
                     className="mx-auto"
                   >
                     <a
-                      href={imageUrl || "/placeholder.svg"}
+                      href={imageUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                     >
@@ -270,15 +336,22 @@ export default function ReviewPage() {
                 </div>
                 <div>
                   <Label className="text-sm font-medium text-muted-foreground">
-                    Quest ID
+                    Quest
                   </Label>
-                  <p className="text-foreground">{submission.questId}</p>
+                  <p className="text-foreground">{questDisplay}</p>
+                  {/* Optional: show the raw ID in small muted text */}
+                  <p className="text-xs text-muted-foreground mt-1">
+                    ({submission.questId})
+                  </p>
                 </div>
                 <div>
                   <Label className="text-sm font-medium text-muted-foreground">
-                    Task ID
+                    Task
                   </Label>
-                  <p className="text-foreground">{submission.taskId}</p>
+                  <p className="text-foreground">{taskDisplay}</p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    ({submission.taskId})
+                  </p>
                 </div>
                 <div>
                   <Label className="text-sm font-medium text-muted-foreground">

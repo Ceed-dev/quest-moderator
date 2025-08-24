@@ -1,10 +1,20 @@
 "use client";
 
 /**
- * /queue – Pending Submissions List (moderator-only)
- * - AuthZ: Only authorized moderators (active && role in {admin, moderator})
- * - Data: Firestore (useSubmissions("pending"))
- * - UI: Search, paging, row → /review/[id]
+ * Page: /queue
+ * Purpose: Pending submissions list (moderator-only)
+ *
+ * AuthZ
+ *  - Only authorized moderators may enter (active && role in {'admin','moderator'})
+ *
+ * Data
+ *  - Live Firestore subscription via useSubmissions("pending")
+ *  - For each visible row, fetch quest/task metadata (title, project name, task label)
+ *
+ * UI
+ *  - Client-side search (userId/questId/taskId/id)
+ *  - Client-side pagination (PAGE_SIZE)
+ *  - Row click → /review/[id]
  */
 
 import React, { useEffect, useMemo, useState } from "react";
@@ -16,10 +26,16 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/auth-context";
 import { useSubmissions } from "@/hooks/use-submissions";
+import { fetchQuestMeta } from "@/lib/quest-meta";
 
+// -----------------------------------------------------------------------------
+// Config
+// -----------------------------------------------------------------------------
 const PAGE_SIZE = 20;
 
-// ---------- small view utils ----------
+// -----------------------------------------------------------------------------
+// Small view helpers (formatting, copy, etc.)
+// -----------------------------------------------------------------------------
 function truncateUserId(userId: string): string {
   return userId.length <= 10
     ? userId
@@ -52,7 +68,7 @@ function formatAbsoluteTime(date: Date): string {
     .replace("T", " ");
 }
 
-async function copyToClipboard(text: string) {
+async function copyToClipboard(text: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
     toast.success("Copied");
@@ -61,9 +77,11 @@ async function copyToClipboard(text: string) {
   }
 }
 
-// ---------- page ----------
+// -----------------------------------------------------------------------------
+// Component
+// -----------------------------------------------------------------------------
 export default function QueuePage() {
-  // Data (already sorted by submittedAt desc & Date-normalized in the hook)
+  // Firestore data: already sorted by submittedAt desc and Date-normalized
   const {
     submissions,
     loading: dataLoading,
@@ -78,7 +96,7 @@ export default function QueuePage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [page, setPage] = useState(1);
 
-  // Redirect unauth / unauthorized users
+  // Guard: redirect unauthenticated → /login, unauthorized → /login?pending=1
   useEffect(() => {
     if (authLoading) return;
     if (!user) {
@@ -90,39 +108,82 @@ export default function QueuePage() {
     }
   }, [authLoading, user, authorized, router]);
 
-  // Derived list: filter → paginate
+  // Derived list: filter → paginate (client-side)
   const processed = useMemo(() => {
     const filtered = !searchQuery
       ? submissions
       : submissions.filter((s) => {
-          const q = searchQuery.toLowerCase();
-          return (
-            s.userId.toLowerCase().includes(q) ||
-            s.questId.toLowerCase().includes(q) ||
-            s.taskId.toLowerCase().includes(q) ||
-            s.id.toLowerCase().includes(q)
-          );
-        });
+        const q = searchQuery.toLowerCase();
+        return (
+          s.userId.toLowerCase().includes(q) ||
+          s.questId.toLowerCase().includes(q) ||
+          s.taskId.toLowerCase().includes(q) ||
+          s.id.toLowerCase().includes(q)
+        );
+      });
 
     const total = filtered.length;
     const totalPages = Math.ceil(total / PAGE_SIZE);
     const start = (page - 1) * PAGE_SIZE;
-    const pageItems = filtered.slice(start, start + PAGE_SIZE);
+    const items = filtered.slice(start, start + PAGE_SIZE);
 
-    return { items: pageItems, total, totalPages };
+    return { items, total, totalPages };
   }, [submissions, searchQuery, page]);
 
-  // Reset page when search changes
+  // Reset to page 1 whenever search query changes
   useEffect(() => setPage(1), [searchQuery]);
+
+  // questId → quest meta (page-scoped cache)
+  type QuestMeta = Awaited<ReturnType<typeof fetchQuestMeta>>;
+  type QuestMetaMap = Record<string, QuestMeta | undefined>;
+  const [questMeta, setQuestMeta] = useState<QuestMetaMap>({});
+
+  // Fetch quest/task metadata only for the quests currently visible on this page
+  useEffect(() => {
+    const ids = Array.from(new Set(processed.items.map((s) => s.questId)));
+    if (ids.length === 0) return;
+
+    let cancelled = false;
+
+    (async () => {
+      const entries: [string, QuestMeta | undefined][] = await Promise.all(
+        ids.map(async (id): Promise<[string, QuestMeta | undefined]> => {
+          try {
+            const meta = await fetchQuestMeta(id);
+            return [id, meta];
+          } catch {
+            // Keep UI resilient even if meta fetch fails
+            return [id, undefined];
+          }
+        }),
+      );
+
+      if (cancelled) return;
+      setQuestMeta((prev) => {
+        const next: QuestMetaMap = { ...prev };
+        for (const [id, meta] of entries) {
+          if (meta) next[id] = meta;
+        }
+        return next;
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [processed.items]);
 
   // Row handlers
   const handleRowClick = (id: string) => router.push(`/review/${id}`);
-  const handleUserIdClick = async (e: React.MouseEvent, userId: string) => {
+  const handleUserIdClick = async (
+    e: React.MouseEvent,
+    userId: string,
+  ): Promise<void> => {
     e.stopPropagation();
     await copyToClipboard(userId);
   };
 
-  // Loading & Error
+  // Loading & error states
   if (authLoading || dataLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center">
@@ -130,6 +191,7 @@ export default function QueuePage() {
       </div>
     );
   }
+  // Prevent flicker during redirect
   if (!user || !authorized) return null;
 
   if (dataError) {
@@ -206,6 +268,7 @@ export default function QueuePage() {
                       </td>
                       <td className="p-4">
                         <button
+                          type="button"
                           onClick={(e) => handleUserIdClick(e, s.userId)}
                           className="font-mono text-sm hover:underline text-left"
                           title={`Click to copy: ${s.userId}`}
@@ -213,8 +276,27 @@ export default function QueuePage() {
                           {truncateUserId(s.userId)}
                         </button>
                       </td>
-                      <td className="p-4 font-mono text-sm">{s.questId}</td>
-                      <td className="p-4 font-mono text-sm">{s.taskId}</td>
+
+                      {/* Quest column: show "project / title" if available, else questId */}
+                      <td className="p-4 font-mono text-sm">
+                        {(() => {
+                          const meta = questMeta[s.questId];
+                          if (!meta) return s.questId; // show ID until meta arrives
+                          return meta.projectName
+                            ? `${meta.projectName} / ${meta.title}`
+                            : meta.title;
+                        })()}
+                      </td>
+
+                      {/* Task column: show task label if available, else taskId */}
+                      <td className="p-4 font-mono text-sm">
+                        {(() => {
+                          const meta = questMeta[s.questId];
+                          const label = meta?.tasks?.[s.taskId]?.label;
+                          return label ?? s.taskId; // fallback to ID
+                        })()}
+                      </td>
+
                       <td className="p-4 text-sm text-right">
                         {s.points ?? "-"}
                       </td>
