@@ -19,7 +19,6 @@ import { ArrowLeft } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -145,14 +144,8 @@ export default function ReviewPage() {
   // UI state
   // ---------------------------------------------------------------------------
   const { toast } = useToast();
-  const [points, setPoints] = useState(10);
   const [note, setNote] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  // When data arrives, prefill points (for convenience)
-  useEffect(() => {
-    if (submission?.points != null) setPoints(submission.points);
-  }, [submission?.points]);
 
   // ---------------------------------------------------------------------------
   // Guard redirects: unauth → /login, pending/denied → /login?pending=1
@@ -201,8 +194,10 @@ export default function ReviewPage() {
     try {
       // Next step (real API):
       // const idToken = await user.getIdToken();
-      // await fetch("/api/moderate", { method:"POST", headers:{ "Content-Type":"application/json", Authorization:`Bearer ${idToken}` }, body: JSON.stringify({ submissionId, decision, points, note: note.trim() || undefined }) });
-
+      // NOTE: Points must be determined on the server from quest/task config; do not accept client overrides.
+      // await fetch("/api/moderate", {
+      //   body: JSON.stringify({ submissionId, decision, note: note.trim() || undefined })
+      // });
       toast({
         title: "Success",
         description: `Submission ${decision === "approve" ? "approved" : "rejected"} (mock)`,
@@ -371,20 +366,15 @@ export default function ReviewPage() {
               </CardHeader>
               <CardContent className="space-y-4">
                 <div>
-                  <Label htmlFor="points">Points</Label>
-                  <Input
-                    id="points"
-                    type="number"
-                    value={points}
-                    onChange={(e) =>
-                      setPoints(
-                        Math.max(0, Math.min(100, Number(e.target.value) || 0)),
-                      )
-                    }
-                    min={0}
-                    max={100}
-                    className="mt-1"
-                  />
+                  <Label className="text-sm font-medium text-muted-foreground">
+                    Points
+                  </Label>
+                  <p className="text-foreground mt-1">
+                    {submission.points ?? 0}
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Fixed by quest/task definition (not editable by moderators)
+                  </p>
                 </div>
                 <div>
                   <Label htmlFor="note">Note</Label>
