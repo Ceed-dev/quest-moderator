@@ -37,7 +37,6 @@ export default function LoginPage() {
       toast({
         title: "Error",
         description: "Failed to sign in with Google",
-        variant: "destructive",
       });
     } finally {
       setIsSigningIn(false);

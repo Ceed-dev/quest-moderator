@@ -168,7 +168,6 @@ export default function ReviewPage() {
       toast({
         title: "Error",
         description: "Invalid submission ID",
-        variant: "destructive",
       });
       return;
     }
@@ -176,7 +175,6 @@ export default function ReviewPage() {
       toast({
         title: "Error",
         description: "Note is required when rejecting a submission",
-        variant: "destructive",
       });
       return;
     }
@@ -184,7 +182,6 @@ export default function ReviewPage() {
       toast({
         title: "Error",
         description: "You must be logged in to moderate submissions",
-        variant: "destructive",
       });
       return;
     }
@@ -208,7 +205,6 @@ export default function ReviewPage() {
       toast({
         title: "Error",
         description: e?.message || "Failed",
-        variant: "destructive",
       });
     } finally {
       setIsSubmitting(false);
