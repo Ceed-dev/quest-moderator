@@ -7,7 +7,6 @@
  * Data:
  *   - Realtime subscribe to Firestore taskSubmissions/{id}
  *   - Additionally fetch quest meta (quests/{questId}) to show readable titles
- * NOTE: Approve/Reject is still mock; wire to /api/moderate later.
  */
 
 import { useEffect, useState } from "react";
@@ -162,7 +161,7 @@ export default function ReviewPage() {
   }, [authLoading, user, authorized, router]);
 
   // ---------------------------------------------------------------------------
-  // Approve / Reject (mocked; wire to /api/moderate later)
+  // Approve / Reject
   // ---------------------------------------------------------------------------
   const handleModeration = async (decision: "approve" | "reject") => {
     if (!submissionId) {
@@ -192,23 +191,23 @@ export default function ReviewPage() {
 
     setIsSubmitting(true);
     try {
-      // Next step (real API):
-      // const idToken = await user.getIdToken();
-      // NOTE: Points must be determined on the server from quest/task config; do not accept client overrides.
-      // await fetch("/api/moderate", {
-      //   body: JSON.stringify({ submissionId, decision, note: note.trim() || undefined })
-      // });
-      toast({
-        title: "Success",
-        description: `Submission ${decision === "approve" ? "approved" : "rejected"} (mock)`,
+      const idToken = await user!.getIdToken();
+      const res = await fetch(`/api/submissions/${submissionId}/moderations`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ decision, note: note.trim() || undefined }),
       });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Failed");
+      toast({ title: "Success", description: `Submission ${decision}d` });
       router.push("/queue");
-    } catch (err) {
-      console.error("Error moderating submission:", err);
+    } catch (e: any) {
       toast({
         title: "Error",
-        description:
-          err instanceof Error ? err.message : "Failed to moderate submission",
+        description: e?.message || "Failed",
         variant: "destructive",
       });
     } finally {
